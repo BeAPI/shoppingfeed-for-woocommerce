@@ -406,7 +406,7 @@ function sf_product_extra_fields( $fields, $product ) {
 
 When **Yoast SEO** is active, the feed also includes `meta-title` and `meta-description` from Yoast.
 
-When **Advanced Custom Fields (ACF)** is active, selected product fields are exported with the `acf_` prefix (configure them in **ShoppingFeed → Feed**; default export = all supported ACF product field types).
+When **Advanced Custom Fields (ACF)** is active, selected product fields are exported with the `acf_` prefix (configure them in **ShoppingFeed → Feed**). No ACF field is exported until it is selected.
 
 #### Add extra fields for variations in product feed
 

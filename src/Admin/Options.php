@@ -1171,7 +1171,7 @@ class Options {
 						?>
 					</select>
 					<p class="description">
-						<?php esc_html_e( 'ACF product fields to export to Shoppingfeed. Default : all', 'shopping-feed' ); ?>
+						<?php esc_html_e( 'ACF product fields to export to Shoppingfeed. Only the selected fields are exported. Default : none', 'shopping-feed' ); ?>
 					</p>
 					<?php
 				},

@@ -16,7 +16,6 @@ class CustomFieldsHelper {
 		'textarea',
 		'number',
 		'email',
-		'password',
 		'url',
 		'select',
 		'checkbox',
