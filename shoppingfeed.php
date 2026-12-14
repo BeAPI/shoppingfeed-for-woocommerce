@@ -7,11 +7,11 @@
  * Author URI:           https://www.shopping-feed.com/
  * Text Domain:          shopping-feed
  * Domain Path:          /languages
- * Version:              7.3.2
+ * Version:              7.4.0
  * Requires at least:    5.7
- * Requires PHP:         7.3
+ * Requires PHP:         7.4
  * WC requires at least: 7.0
- * WC tested up to:      10.0.0
+ * WC tested up to:      11.1.2
  * License:              GPLv3 or later
  * License URI:          https://www.gnu.org/licenses/gpl-3.0.html
  */
@@ -26,7 +26,7 @@ if ( file_exists( plugin_dir_path( __FILE__ ) . '/vendor/autoload.php' ) ) {
 	require_once plugin_dir_path( __FILE__ ) . '/vendor/autoload.php';
 }
 
-define( 'SF_VERSION', '7.3.2' );
+define( 'SF_VERSION', '7.4.0' );
 define( 'SF_DB_VERSION_SLUG', 'SF_DB_VERSION' );
 define( 'SF_DB_VERSION', '1.0.0' );
 define( 'SF_UPGRADE_RUNNING', 'SF_UPGRADE_RUNNING' );

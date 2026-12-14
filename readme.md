@@ -3,13 +3,13 @@
 * Contributors: ShoppingFeed, BeAPI
 * Tags: shoppingfeed, marketplace, woocommerce, products feed, import orders
 * Description: WordPress connection Controller Plugin for ShoppingFeed – Sell on Amazon, Ebay, Google, and 1000’s of international marketplaces
-* Stable tag: 7.3.2
-* Version: 7.3.2
-* Requires PHP: 7.3
+* Stable tag: 7.4.0
+* Version: 7.4.0
+* Requires PHP: 7.4
 * Requires at least: 5.7
-* Tested up to: 6.9
+* Tested up to: 7.1
 * WC requires at least: 7.0
-* WC tested up to: 10.0.0
+* WC tested up to: 11.1.2
 * License: GPL v2 or later
 * License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -19,11 +19,37 @@
 
 ## Changelog
 
+### 7.4.0
+
+Merges the ShoppingFeed Advanced, Custom Fields and Yoast Metas addons into the main plugin. Legacy standalone addons are soft-disabled with an admin notice so they can be safely deactivated.
+
+#### Update notice
+
+After the update, deactivate the standalone addons if they are still installed (ShoppingFeed Advanced, ShoppingFeed Custom Fields, ShoppingFeed Yoast Metas). Their settings are migrated or replaced by the built-in options. ACF fields are no longer exported by default: select the fields to export in **ShoppingFeed → Feed**. Minimum PHP version is now 7.4.
+
+#### Enhancements
+
+* **Addons** : Merge ShoppingFeed Advanced, Custom Fields and Yoast Metas into the main plugin (enabled by default when applicable).
+* **Addons** : Soft-disable legacy standalone addons and show an admin notice recommending deactivation.
+* **Feed (Brand)** : Use the native `product_brand` taxonomy (WooCommerce Brands when available); export the first brand when several are set.
+* **Feed (EAN)** : Ship the EAN product field built-in (meta key `sf_advanced_ean_field`, overridable via filter).
+* **Feed (ACF)** : Export only the ACF product fields selected in **ShoppingFeed → Feed**, with the `acf_` prefix (settings migrated from the old addon). Password fields are no longer supported.
+* **Feed (Yoast)** : Include `meta-title` and `meta-description` from Yoast SEO when the plugin is active.
+* **Feed** : Add filter `shopping_feed_products_for_feed` to add or remove products from the feed.
+* **Orders** : Add filter `shopping_feed_order_products_product_sku` to customize the product reference used when importing an order.
+* **Orders** : Add built-in ShoppingFeed Advanced shipment tracking (tracking number/link metabox and order list columns; not selected as tracking provider by default).
+* **Miscellaneous** : Bump minimum PHP version to 7.4.
+
+#### Fixes
+
+* **Feed (Yoast)** : Fix incorrect object type passed to the replace method when adding Yoast metas to the feed.
+
 ### 7.3.2
 
 #### Fixes
 
 * **Feed** : Fix feed generation failure when the product query returns product objects instead of IDs
+* **Feed** : Fix feed rendering on PHP versions lower than 8.0
 
 ### 7.3.1
 
@@ -278,7 +304,7 @@ Supported shipment tracking sources :
 To start using the plugin correctly, you need to configure it with your preferences (Feed, Shipping, Orders)
 
 ## Available hooks
-With this snippets below can be added to your theme's functions.php file or your custom plugin file
+The snippets below can be added to your theme's functions.php file or, preferably, to a custom plugin (or must-use plugin) : they are not affected by ShoppingFeed updates. The hooks listed here are part of the plugin's public API and are kept across updates; any breaking change will be announced in the changelog.
 
 ### Categories
 By default, we support `product_cat` as taxonomy slug to identify product's categories, you can override it using this snippet :
@@ -355,9 +381,14 @@ If you want to set a custom meta key to identify it, you can use the following s
 ```php
 add_filter( 'shopping_feed_tracking_number', 'your_custom_tracking_number_function' );
 
-/** @return string */
-function your_custom_tracking_number_function() {
-    return ‘your_custom_order_meta_key’
+/**
+ * @param string $tracking_number Tracking number(s) from the selected tracking provider, separated by comma.
+ * @param \WC_Order $wc_order
+ *
+ * @return string
+ */
+function your_custom_tracking_number_function( $tracking_number, $wc_order ) {
+    return (string) $wc_order->get_meta( 'your_custom_order_meta_key' );
 }
 ```
 
@@ -366,9 +397,14 @@ If you want to set a custom meta key to identify it, you can use the following s
 ```php
 add_filter( 'shopping_feed_tracking_link', 'your_custom_tracking_url_function' );
 
-/** @return string */
-function your_custom_tracking_url_function() {
-    return ‘your_custom_order_meta_key’
+/**
+ * @param string $tracking_link Tracking link(s) from the selected tracking provider, separated by comma.
+ * @param \WC_Order $wc_order
+ *
+ * @return string
+ */
+function your_custom_tracking_url_function( $tracking_link, $wc_order ) {
+    return (string) $wc_order->get_meta( 'your_custom_order_meta_key' );
 }
 ```
 ### Extra Fields
@@ -473,6 +509,178 @@ function your_custom_variation_images_function( $images, $wc_product, $variation
     $images[] = 'https://domain.com/image2.jpg';
     
     return $images;
+}
+```
+
+### Feed's products
+Since 7.4.0, you can add, remove or reorder the products written to the feed using the `shopping_feed_products_for_feed` filter. It receives an array of `ShoppingFeed\ShoppingFeedWC\Products\Product` objects (one batch of products at a time, the feed being generated in several parts).
+
+```php
+add_filter( 'shopping_feed_products_for_feed', 'your_custom_products_for_feed_function' );
+
+/**
+ * Remove products from the feed.
+ *
+ * @param \ShoppingFeed\ShoppingFeedWC\Products\Product[] $products_list
+ *
+ * @return \ShoppingFeed\ShoppingFeedWC\Products\Product[]
+ */
+function your_custom_products_for_feed_function( $products_list ) {
+    return array_filter(
+        $products_list,
+        function ( $sf_product ) {
+            return 'yes' !== get_post_meta( $sf_product->get_wc_product()->get_id(), '_exclude_from_shoppingfeed', true );
+        }
+    );
+}
+```
+
+### Feed's attributes
+
+#### Product attributes
+You can add, edit or remove the attributes exported for a product (array of `label => value`) using the following snippet :
+
+```php
+add_filter( 'shopping_feed_extra_attributes', 'your_custom_product_attributes_function', 10, 2 );
+
+/**
+ * @param array $attributes
+ * @param \WC_Product $wc_product
+ *
+ * @return array
+ */
+function your_custom_product_attributes_function( $attributes, $wc_product ) {
+    $attributes['my_attribute'] = 'my_value';
+
+    return $attributes;
+}
+```
+
+#### Variation attributes
+You can do the same for variations' attributes using the following snippet :
+
+```php
+add_filter( 'shopping_feed_extra_variation_attributes', 'your_custom_variation_attributes_function', 10, 2 );
+
+/**
+ * @param array $attributes
+ * @param \WC_Product_Variation $variation
+ *
+ * @return array
+ */
+function your_custom_variation_attributes_function( $attributes, $variation ) {
+    $attributes['my_attribute'] = 'my_value';
+
+    return $attributes;
+}
+```
+
+### Feed's files location
+Since 7.2.0, you can change where the feed files are stored and the feed's filename.
+
+The feed is generated in several parts before being merged into the final file. The feed directory and the feed parts directory are filtered separately : if you change the root directory of the feed, filter both paths.
+
+```php
+add_filter( 'shopping_feed_feed_directory_path', 'your_custom_feed_directory_function' );
+add_filter( 'shopping_feed_feed_parts_directory_path', 'your_custom_feed_parts_directory_function' );
+
+/**
+ * @param string $path Default: wp-content/uploads/shopping-feed
+ *
+ * @return string
+ */
+function your_custom_feed_directory_function( $path ) {
+    return WP_CONTENT_DIR . '/my-feeds';
+}
+
+/**
+ * @param string $path Default: wp-content/uploads/shopping-feed/parts
+ *
+ * @return string
+ */
+function your_custom_feed_parts_directory_function( $path ) {
+    return WP_CONTENT_DIR . '/my-feeds/parts';
+}
+```
+
+The feed's filename (without the file extension) can be changed with the `shopping_feed_feed_filename` filter :
+
+```php
+add_filter( 'shopping_feed_feed_filename', 'your_custom_feed_filename_function' );
+
+/**
+ * @param string $filename Default: products
+ *
+ * @return string
+ */
+function your_custom_feed_filename_function( $filename ) {
+    return 'my-products';
+}
+```
+
+### Order import
+
+#### Shipping method
+Since 7.2.0, you can change the WooCommerce shipping method used when an order is imported, for example depending on the marketplace. The filter receives the shipping method matched in the plugin's settings (an empty array if none) and the ShoppingFeed order. If the filtered value is empty, the default shipping method from the settings is used.
+
+```php
+add_filter( 'shopping_feed_order_shipping_rate', 'your_custom_order_shipping_rate_function', 10, 2 );
+
+/**
+ * @param array $shipping_rate {
+ *     @type string $method_rate_id WooCommerce shipping method ID (e.g. flat_rate).
+ *     @type int    $method_id      WooCommerce shipping method instance ID.
+ *     @type string $method_title   Shipping method title.
+ * }
+ * @param \ShoppingFeed\ShoppingFeedWC\Dependencies\ShoppingFeed\Sdk\Api\Order\OrderResource $sf_order
+ *
+ * @return array
+ */
+function your_custom_order_shipping_rate_function( $shipping_rate, $sf_order ) {
+    if ( 'amazon' === strtolower( $sf_order->getChannel()->getName() ) ) {
+        $shipping_rate = array(
+            'method_rate_id' => 'flat_rate',
+            'method_id'      => 3,
+            'method_title'   => 'Amazon shipping',
+        );
+    }
+
+    return $shipping_rate;
+}
+```
+
+#### Product reference
+Since 7.4.0, when products are identified by SKU (Feed settings), you can change the reference used to find the WooCommerce product of an imported order line :
+
+```php
+add_filter( 'shopping_feed_order_products_product_sku', 'your_custom_order_product_sku_function', 10, 3 );
+
+/**
+ * @param string $sku Reference of the order line (or its alias).
+ * @param \ShoppingFeed\ShoppingFeedWC\Dependencies\ShoppingFeed\Sdk\Api\Order\OrderItem $sf_product
+ * @param array $references_aliases
+ *
+ * @return string
+ */
+function your_custom_order_product_sku_function( $sku, $sf_product, $references_aliases ) {
+    return str_replace( 'MP-', '', $sku );
+}
+```
+
+#### Carrier sent to ShoppingFeed
+You can override the carrier sent to ShoppingFeed when an order is shipped. Return `false` to keep the default behaviour.
+
+```php
+add_filter( 'pre_sf_carrier_from_wc_shipping', 'your_custom_carrier_function', 10, 2 );
+
+/**
+ * @param bool|string $carrier
+ * @param \WC_Order $wc_order
+ *
+ * @return bool|string
+ */
+function your_custom_carrier_function( $carrier, $wc_order ) {
+    return 'Colissimo';
 }
 ```
 

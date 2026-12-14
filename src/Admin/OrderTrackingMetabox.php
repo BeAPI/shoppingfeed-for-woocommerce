@@ -69,8 +69,10 @@ class OrderTrackingMetabox {
 			if ( is_null( $screen ) || 'shop_order' !== $screen->post_type ) {
 				return;
 			}
-			global $post;
-			$post_id = $post->ID;
+			$post_id = get_the_ID();
+			if ( false === $post_id ) {
+				return;
+			}
 		}
 
 		$order = wc_get_order( $post_id );

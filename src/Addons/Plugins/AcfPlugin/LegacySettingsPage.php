@@ -34,14 +34,15 @@ class LegacySettingsPage {
 	}
 
 	/**
+	 * Register the page only while the legacy addon is active.
+	 *
+	 * The legacy option is kept after the addon is deactivated (it is read as a
+	 * fallback by CustomFieldsHelper::get_acf_options()), so it must not be used here.
+	 *
 	 * @return bool
 	 */
 	public static function should_register_page() {
 		if ( defined( 'SFCF_PLUGIN_VERSION' ) ) {
-			return true;
-		}
-
-		if ( false !== get_option( CustomFieldsHelper::LEGACY_OPTIONS, false ) ) {
 			return true;
 		}
 

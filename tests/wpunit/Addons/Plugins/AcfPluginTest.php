@@ -4,6 +4,7 @@ namespace ShoppingFeed\ShoppingFeedWC\Tests\wpunit\Addons\Plugins;
 
 use ShoppingFeed\ShoppingFeedWC\Addons\Plugins\AcfPlugin\CustomFieldsHelper;
 use ShoppingFeed\ShoppingFeedWC\Addons\Plugins\AcfPlugin\Filters;
+use ShoppingFeed\ShoppingFeedWC\Addons\Plugins\AcfPlugin\LegacySettingsPage;
 use ShoppingFeed\ShoppingFeedWC\Admin\Options;
 
 class AcfPluginTest extends \Codeception\TestCase\WPTestCase {
@@ -135,6 +136,35 @@ class AcfPluginTest extends \Codeception\TestCase\WPTestCase {
 	 * Declare minimal ACF functions so that ACF product fields exist during the test.
 	 */
 	private function register_acf_stubs() {
+		// Real ACF loaded in the test environment: register a local product field group.
+		if ( function_exists( 'acf_add_local_field_group' ) ) {
+			acf_add_local_field_group(
+				[
+					'key'      => 'group_sf_test',
+					'title'    => 'SF test fields',
+					'fields'   => [
+						[
+							'key'   => 'field_color',
+							'label' => 'Color',
+							'name'  => 'color',
+							'type'  => 'text',
+						],
+					],
+					'location' => [
+						[
+							[
+								'param'    => 'post_type',
+								'operator' => '==',
+								'value'    => 'product',
+							],
+						],
+					],
+				]
+			);
+
+			return;
+		}
+
 		if ( ! function_exists( 'acf_get_field_groups' ) ) {
 			eval( 'function acf_get_field_groups( $args = [] ) { return [ [ "key" => "group_sf_test" ] ]; }' ); // phpcs:ignore Squiz.PHP.Eval.Discouraged
 		}
@@ -238,5 +268,12 @@ class AcfPluginTest extends \Codeception\TestCase\WPTestCase {
 		$result  = $filters->acf_fields( [], $product );
 
 		$this->assertSame( [ 'acf_size' ], array_column( $result, 'name' ) );
+	}
+
+	public function test_legacy_settings_page_is_not_registered_when_addon_is_inactive() {
+		update_option( CustomFieldsHelper::LEGACY_OPTIONS, [ 'acf' => [] ] );
+
+		$this->assertFalse( defined( 'SFCF_PLUGIN_VERSION' ) );
+		$this->assertFalse( LegacySettingsPage::should_register_page() );
 	}
 }
