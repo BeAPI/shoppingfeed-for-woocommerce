@@ -3,6 +3,7 @@
 namespace ShoppingFeed\ShoppingFeedWC\Tests\wpunit\Addons\Plugins;
 
 use ShoppingFeed\ShoppingFeedWC\Addons\Plugins\AcfPlugin\CustomFieldsHelper;
+use ShoppingFeed\ShoppingFeedWC\Addons\Plugins\AcfPlugin\Filters;
 use ShoppingFeed\ShoppingFeedWC\Admin\Options;
 
 class AcfPluginTest extends \Codeception\TestCase\WPTestCase {
@@ -115,5 +116,127 @@ class AcfPluginTest extends \Codeception\TestCase\WPTestCase {
 		$result  = $options->sanitize_sf_feed_options( [] );
 
 		$this->assertSame( [], $result['acf'] );
+	}
+
+	/**
+	 * Create a simple product and reload it through wc_get_product().
+	 *
+	 * @return \WC_Product
+	 */
+	private function create_product() {
+		$product = new \WC_Product_Simple();
+		$product->set_name( 'ACF product' );
+		$product->save();
+
+		return wc_get_product( $product->get_id() );
+	}
+
+	/**
+	 * Declare minimal ACF functions so that ACF product fields exist during the test.
+	 */
+	private function register_acf_stubs() {
+		if ( ! function_exists( 'acf_get_field_groups' ) ) {
+			eval( 'function acf_get_field_groups( $args = [] ) { return [ [ "key" => "group_sf_test" ] ]; }' ); // phpcs:ignore Squiz.PHP.Eval.Discouraged
+		}
+		if ( ! function_exists( 'acf_get_fields' ) ) {
+			eval( 'function acf_get_fields( $key ) { return [ [ "type" => "text", "name" => "color", "key" => "field_color", "label" => "Color" ] ]; }' ); // phpcs:ignore Squiz.PHP.Eval.Discouraged
+		}
+		if ( ! function_exists( 'get_field' ) ) {
+			eval( 'function get_field( $key, $post_id = false ) { return "blue"; }' ); // phpcs:ignore Squiz.PHP.Eval.Discouraged
+		}
+	}
+
+	public function test_acf_fields_exports_selected_fields_only() {
+		$this->register_acf_stubs();
+		delete_option( CustomFieldsHelper::LEGACY_OPTIONS );
+		update_option(
+			Options::SF_FEED_OPTIONS,
+			[
+				'acf' => [
+					wp_json_encode(
+						[
+							'type'  => 'text',
+							'name'  => 'size',
+							'key'   => 'field_size',
+							'label' => 'Size',
+						]
+					),
+				],
+			]
+		);
+
+		$product = $this->create_product();
+
+		$filters = new Filters();
+		$result  = $filters->acf_fields( [], $product );
+
+		$this->assertSame( [ 'acf_size' ], array_column( $result, 'name' ) );
+	}
+
+	public function test_acf_fields_exports_nothing_when_no_field_is_selected() {
+		$this->register_acf_stubs();
+		$this->assertNotEmpty( CustomFieldsHelper::get_acf_product_fields() );
+		delete_option( CustomFieldsHelper::LEGACY_OPTIONS );
+		update_option( Options::SF_FEED_OPTIONS, [ 'acf' => [] ] );
+
+		$product = $this->create_product();
+
+		$fields = [
+			[
+				'name'  => 'existing',
+				'value' => 'value',
+			],
+		];
+
+		$filters = new Filters();
+		$this->assertSame( $fields, $filters->acf_fields( $fields, $product ) );
+	}
+
+	public function test_acf_fields_exports_nothing_when_no_option_is_saved() {
+		$this->register_acf_stubs();
+		delete_option( CustomFieldsHelper::LEGACY_OPTIONS );
+		delete_option( Options::SF_FEED_OPTIONS );
+
+		$product = $this->create_product();
+
+		$filters = new Filters();
+		$this->assertSame( [], $filters->acf_fields( [], $product ) );
+	}
+
+	public function test_password_fields_are_not_exported() {
+		$this->register_acf_stubs();
+		$this->assertNotContains( 'password', CustomFieldsHelper::ALLOWED_ACF_FIELD_TYPES );
+
+		delete_option( CustomFieldsHelper::LEGACY_OPTIONS );
+		update_option(
+			Options::SF_FEED_OPTIONS,
+			[
+				'acf' => [
+					wp_json_encode(
+						[
+							'type'  => 'password',
+							'name'  => 'secret',
+							'key'   => 'field_secret',
+							'label' => 'Secret',
+						]
+					),
+					wp_json_encode(
+						[
+							'type'  => 'text',
+							'name'  => 'size',
+							'key'   => 'field_size',
+							'label' => 'Size',
+						]
+					),
+				],
+			]
+		);
+
+		$product = $this->create_product();
+
+		$filters = new Filters();
+		$result  = $filters->acf_fields( [], $product );
+
+		$this->assertSame( [ 'acf_size' ], array_column( $result, 'name' ) );
 	}
 }
