@@ -177,6 +177,167 @@ abstract class FeedBuilder {
 	}
 
 	/**
+	 * Query the product IDs of a feed part.
+	 *
+	 * Parts are built with a cursor: products are ordered by ID, from the highest to the lowest,
+	 * and each part starts below the last ID of the previous one. Some sites alter the product
+	 * query (ordering or WHERE clause dropped by a third-party plugin): the cursor then never moves
+	 * and the generation loops on the same products. When the batch doesn't follow the cursor,
+	 * the part falls back to page-based pagination, and the next parts keep using it.
+	 *
+	 * @param int    $page                The number of the part to generate.
+	 * @param int    $post_per_page       The number of products in a part.
+	 * @param int    $last_processed_id   The last product ID of the previous part, 0 for the first one.
+	 * @param bool   $use_page_pagination Whether the generation already fell back to page-based pagination.
+	 * @param array  $extra_args          Additional query args for the `WC_Product_Query`.
+	 * @param string $lang                The language of the feed, empty string if site isn't multilingual.
+	 *
+	 * @return array{product_ids: int[], use_page_pagination: bool}
+	 */
+	protected function query_part_product_ids( int $page, int $post_per_page, int $last_processed_id, bool $use_page_pagination, array $extra_args = [], string $lang = '' ): array {
+		$args = array_merge(
+			array(
+				'limit'   => $post_per_page,
+				'orderby' => 'ID',
+				'order'   => 'DESC',
+				'return'  => 'ids',
+			),
+			$extra_args
+		);
+
+		if ( ! $use_page_pagination ) {
+			$product_ids = $this->query_product_ids_below( $args, $last_processed_id, $lang );
+			if ( self::follows_cursor( $product_ids, $last_processed_id ) ) {
+				return array(
+					'product_ids'         => $product_ids,
+					'use_page_pagination' => false,
+				);
+			}
+
+			ShoppingFeedHelper::log(
+				\WC_Log_Levels::WARNING,
+				sprintf(
+					'[Feed%s] The products query ignores the ID order or the ID cursor (part %d, cursor %d). Falling back to page-based pagination.',
+					'' !== $lang ? ' ' . $lang : '',
+					$page,
+					$last_processed_id
+				)
+			);
+		}
+
+		$args['page'] = $page;
+
+		return array(
+			'product_ids'         => self::to_product_ids( Products::get_instance()->get_products( $args, $lang ) ),
+			'use_page_pagination' => true,
+		);
+	}
+
+	/**
+	 * Check that the number of the part stays within the number of products of the site.
+	 *
+	 * Last safeguard against a generation that never reaches its end, whatever the cause.
+	 *
+	 * @param int $page          The number of the part to generate.
+	 * @param int $post_per_page The number of products in a part.
+	 *
+	 * @return bool
+	 */
+	protected static function exceeds_max_parts( int $page, int $post_per_page ): bool {
+		$counts         = (array) wp_count_posts( 'product' );
+		$products_count = (int) array_sum( array_map( 'intval', $counts ) );
+		$max_parts      = (int) ceil( $products_count / max( 1, $post_per_page ) ) + 1;
+
+		if ( $page <= $max_parts ) {
+			return false;
+		}
+
+		ShoppingFeedHelper::log(
+			\WC_Log_Levels::ERROR,
+			sprintf(
+				'[Feed] Generation stopped at part %d: the site only has %d products. The products query doesn\'t paginate.',
+				$page,
+				$products_count
+			)
+		);
+
+		return true;
+	}
+
+	/**
+	 * Query product IDs strictly lower than the given ID.
+	 *
+	 * @param array  $args              Query args for the `WC_Product_Query`.
+	 * @param int    $last_processed_id The cursor, 0 to start from the highest ID.
+	 * @param string $lang              The language of the feed.
+	 *
+	 * @return int[]
+	 */
+	private function query_product_ids_below( array $args, int $last_processed_id, string $lang ): array {
+		if ( $last_processed_id <= 0 ) {
+			return self::to_product_ids( Products::get_instance()->get_products( $args, $lang ) );
+		}
+
+		$where_clause = static function ( $posts_clauses ) use ( $last_processed_id ) {
+			global $wpdb;
+			$posts_clauses['where'] .= $wpdb->prepare( " AND $wpdb->posts.ID < %d", $last_processed_id );
+
+			return $posts_clauses;
+		};
+
+		add_filter( 'posts_clauses', $where_clause );
+		$products = Products::get_instance()->get_products( $args, $lang );
+		remove_filter( 'posts_clauses', $where_clause );
+
+		return self::to_product_ids( $products );
+	}
+
+	/**
+	 * Check that a batch is ordered by ID descending and starts below the cursor.
+	 *
+	 * @param int[] $product_ids       The batch.
+	 * @param int   $last_processed_id The cursor, 0 for the first part.
+	 *
+	 * @return bool
+	 */
+	private static function follows_cursor( array $product_ids, int $last_processed_id ): bool {
+		$previous_id = $last_processed_id > 0 ? $last_processed_id : PHP_INT_MAX;
+		foreach ( $product_ids as $product_id ) {
+			if ( $product_id >= $previous_id ) {
+				return false;
+			}
+
+			$previous_id = $product_id;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Normalize a query result to a list of product IDs.
+	 *
+	 * @param mixed $products Products IDs or objects returned by `WC_Product_Query`.
+	 *
+	 * @return int[]
+	 */
+	private static function to_product_ids( $products ): array {
+		if ( ! is_array( $products ) ) {
+			return [];
+		}
+
+		return array_values(
+			array_filter(
+				array_map(
+					static function ( $product ): int {
+						return self::get_product_id_from_query_result( $product );
+					},
+					$products
+				)
+			)
+		);
+	}
+
+	/**
 	 * @param string $file_path
 	 * @param array $products
 	 *

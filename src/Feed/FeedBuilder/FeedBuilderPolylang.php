@@ -98,10 +98,11 @@ class FeedBuilderPolylang extends FeedBuilder {
 	 * @param int $page
 	 * @param int $post_per_page
 	 * @param int $last_processed_id
+	 * @param bool $use_page_pagination
 	 *
 	 * @return void
 	 */
-	public static function schedule_generation_part( string $lang, int $page = 1, int $post_per_page = 20, int $last_processed_id = 0 ): void {
+	public static function schedule_generation_part( string $lang, int $page = 1, int $post_per_page = 20, int $last_processed_id = 0, bool $use_page_pagination = false ): void {
 		// $page can't be less than 1
 		if ( $page < 1 ) {
 			$page = 1;
@@ -125,6 +126,7 @@ class FeedBuilderPolylang extends FeedBuilder {
 				$page,
 				$post_per_page,
 				$last_processed_id,
+				$use_page_pagination,
 			),
 			'sf_feed_generation_process'
 		);
@@ -146,7 +148,7 @@ class FeedBuilderPolylang extends FeedBuilder {
 	 * @return void
 	 */
 	public function register(): void {
-		add_action( 'sf_feed_generation_part_pll', [ $this, 'generate_part' ], 10, 4 );
+		add_action( 'sf_feed_generation_part_pll', [ $this, 'generate_part' ], 10, 5 );
 		add_action( 'sf_feed_generation_combine_feed_parts_pll', [ $this, 'combine_parts' ] );
 	}
 
@@ -159,16 +161,18 @@ class FeedBuilderPolylang extends FeedBuilder {
 	 * @param int $post_per_page The number of products to include in the part.
 	 * @param int $last_processed_id The last product id processed in the previous batch.
 	 *                               The new batch will start processing products from this last ID.
+	 * @param bool $use_page_pagination Whether the generation fell back to page-based pagination
+	 *                                  because the site doesn't follow the ID cursor.
 	 *
 	 * @return bool|\WP_Error true for success otherwise \WP_Error.
 	 */
-	public function generate_part( string $lang, int $page = 1, int $post_per_page = 20, int $last_processed_id = 0 ) {
+	public function generate_part( string $lang, int $page = 1, int $post_per_page = 20, int $last_processed_id = 0, bool $use_page_pagination = false ) {
 		if ( ! is_dir( self::get_feed_parts_folder_path( $lang ) ) ) {
 			wp_mkdir_p( self::get_feed_parts_folder_path( $lang ) );
 		}
 
 		// Detect old feed generation params and reschedule the process.
-		if ( $page > 1 && 0 === $last_processed_id ) {
+		if ( ! $use_page_pagination && $page > 1 && 0 === $last_processed_id ) {
 			$this->clean_feed_parts_directory( $lang );
 			self::schedule_generation_part( $lang, 1, $post_per_page );
 
@@ -178,28 +182,25 @@ class FeedBuilderPolylang extends FeedBuilder {
 			);
 		}
 
-		$args = array(
-			'limit'   => $post_per_page,
-			'orderby' => 'ID',
-			'order'   => 'DESC',
-			'return'  => 'ids',
-			'lang'    => $lang,
+		if ( self::exceeds_max_parts( $page, $post_per_page ) ) {
+			$this->clean_feed_parts_directory( $lang );
+
+			return new \WP_Error(
+				'shopping_feed_generation_too_many_parts',
+				'Feed generation stopped: the products query does not paginate.'
+			);
+		}
+
+		$part                = $this->query_part_product_ids(
+			$page,
+			$post_per_page,
+			$last_processed_id,
+			$use_page_pagination,
+			array( 'lang' => $lang ),
+			$lang
 		);
-
-		$where_clause = static function ( $posts_clauses ) use ( $last_processed_id ) {
-			global $wpdb;
-			$posts_clauses['where'] .= $wpdb->prepare( " AND $wpdb->posts.ID < %d", $last_processed_id );
-
-			return $posts_clauses;
-		};
-
-		if ( $last_processed_id > 0 ) {
-			add_filter( 'posts_clauses', $where_clause );
-		}
-		$products = Products::get_instance()->get_products( $args, $lang );
-		if ( $last_processed_id > 0 ) {
-			remove_filter( 'posts_clauses', $where_clause );
-		}
+		$products            = $part['product_ids'];
+		$use_page_pagination = $part['use_page_pagination'];
 
 		// If the query doesn't return any products, schedule the combine action and stop the current action.
 		if ( empty( $products ) ) {
@@ -218,8 +219,8 @@ class FeedBuilderPolylang extends FeedBuilder {
 		}
 
 		$page ++;
-		$last_product_id = self::get_product_id_from_query_result( end( $products ) );
-		self::schedule_generation_part( $lang, $page, $post_per_page, $last_product_id );
+		$last_product_id = $use_page_pagination ? 0 : (int) end( $products );
+		self::schedule_generation_part( $lang, $page, $post_per_page, $last_product_id, $use_page_pagination );
 
 		return true;
 	}
